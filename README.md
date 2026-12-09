@@ -75,6 +75,7 @@ resolutions, Game Boy cartridges and maths functions for solarOSmatouch's games.
 | `uint16_t color565(int r, int g, int b)` | a pixel's colour |
 | `uint16_t hsv2(int h, int s, int v)` | a pixel's colour from hue, saturation, value (FastLED's rainbow) |
 | `void updateDisplay()` | show the frame |
+| `void presentCanvas(uint16_t *pixels, int w, int h, int fit)` | since 0.8.1, show a separate packed RGB565 canvas in display byte order after `enableDirectGraphicMode()`. Centers it with black margins and preserves its aspect ratio. Use `fit = 1` to fill the available area or `fit = 0` for native size when it fits |
 | `void clear()` | the frame to black |
 | `void keepFrame(int on)` | with the optional framebuffer service: 1, the next frame starts as a copy of the screen (for a script that only redraws what moved); 0, the default, a plain swap |
 | `void setPixelSize(int n)` | with the optional framebuffer service: each pixel shown as n x n (1..5), `width` and `height` divided by n, `stride` unchanged |
@@ -88,7 +89,7 @@ resolutions, Game Boy cartridges and maths functions for solarOSmatouch's games.
 | `void swapColorBytes(int on)` | 1 makes `color565()` and `hsv2()` return high-byte-first pixels. It also selects high-byte-first pixels for `enableGraphicMode()`. Set 0 to restore the defaults |
 | `int loadFile(char *name, uint8_t *buffer, int max)` | read up to `max` bytes into `buffer`. A bare filename resolves next to the running `.sc` or `.bin`. Returns the number of bytes read or -1 on error |
 | `int argc`, `int arg(int i)`, `float argf(int i)`, `char *argstr(int i)` | the script's arguments, as in `livescript run game.sc 1` |
-| `uint8_t *wad`, `int wadLoaded`, `int wadFind(char *name)`, `int wadSprite(char *prefix, int frame, int angle)` | the PWAD or IWAD next to the script (`game.sc` loads `game.wad`) before `main()`. `wadFind()` returns where a lump starts in `wad[]`, or -1 |
+| `uint8_t *wad`, `int wadLoaded`, `int wadFind(char *name)`, `int wadSprite(char *prefix, int frame, int angle)` | load the PWAD or IWAD next to the script before `main()`. `game.sc`, `game.bin`, and, since 0.8.1, Playground's cached `game.sc.playground.bin` load `game.wad`. `wadFind()` returns where a lump starts in `wad[]`, or -1 |
 | `void setResolution(r)` with `M800x480`, `M400x240`, `M266x160`, `M200x120`, `M160x96` or `W400x240` | solarOSmatouch's resolutions: a pixel size, or 400x240 centred on the panel at one panel pixel each |
 | `int romCount()`, `int romNameChar(int i, int j)`, `int romLoad(int i)`, `uint8_t *rom` | the `.gb` files in the script's directory, `/flash` and `/sdcard`, for the Game Boy emulator |
 | `float sin(float)`, `atan2(float, float)`, `hypot(float, float)`, `log(float)`, `uint8_t sin8(uint8_t)` | maths |

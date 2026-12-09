@@ -28,7 +28,7 @@
 #include "compile_progress.h"
 #include "script_executable.h"
 
-#define LIVESCRIPT_VERSION "0.8.0"
+#define LIVESCRIPT_VERSION "0.8.1"
 // The worker's stack, from the thread service (internal RAM, one block):
 // 16 KB, its largest, or less when internal RAM is short (Wi-Fi on a board
 // with a large panel). The compiler needs about 9 KB for ballshader.sc;
@@ -466,6 +466,52 @@ static void scriptUpdateDisplay()
     ls.gfx->present(surface);
 }
 
+// Present a script's own packed RGB565 canvas, preserving its aspect ratio.
+static void scriptPresentCanvas(const uint16_t *pixels, int canvasWidth, int canvasHeight, int fit)
+{
+    livescriptStopIfRequested();
+    if (display == NULL || pixels == NULL || canvasWidth <= 0 || canvasWidth > UINT16_MAX ||
+        canvasHeight <= 0 || canvasHeight > UINT16_MAX)
+        return;
+
+    const uint32_t srcWidth = canvasWidth, srcHeight = canvasHeight;
+    uint32_t viewWidth = srcWidth, viewHeight = srcHeight;
+    if (fit || srcWidth > width || srcHeight > height)
+    {
+        viewWidth = width;
+        viewHeight = width * srcHeight / srcWidth;
+        if (viewHeight > height)
+        {
+            viewHeight = height;
+            viewWidth = height * srcWidth / srcHeight;
+        }
+        if (viewWidth == 0)
+            viewWidth = 1;
+        if (viewHeight == 0)
+            viewHeight = 1;
+    }
+    const uint32_t left = (width - viewWidth) / 2, top = (height - viewHeight) / 2;
+    for (uint32_t y = 0; y < height; y++)
+    {
+        uint16_t *row = display + y * stride;
+        if (y < top || y >= top + viewHeight)
+        {
+            memset(row, 0, width * sizeof(*row));
+            continue;
+        }
+        const uint16_t *src = pixels + ((y - top) * srcHeight / viewHeight) * srcWidth;
+        uint16_t *dst = row + left;
+        memset(row, 0, left * sizeof(*row));
+        if (viewWidth == srcWidth)
+            memcpy(dst, src, viewWidth * sizeof(*dst));
+        else
+            for (uint32_t x = 0; x < viewWidth; x++)
+                dst[x] = src[x * srcWidth / viewWidth];
+        memset(dst + viewWidth, 0, (width - left - viewWidth) * sizeof(*dst));
+    }
+    scriptUpdateDisplay();
+}
+
 static void scriptKeepFrame(int on) { keepFrame = on != 0; }
 
 // setPixelSize(n): each pixel shown as n x n pixels of the panel (1..5), the
@@ -635,8 +681,14 @@ static bool validWad(const uint8_t *data, uint32_t size)
 static void loadWad(const char *script)
 {
     char path[SOLAR_OS_NATIVE_STORAGE_PATH_MAX];
+    // Playground runs the cached game.sc.playground.bin beside game.sc.
+    static const char cacheSuffix[] = ".sc.playground.bin";
+    const size_t scriptLength = strlen(script);
     const char *dot = strrchr(script, '.');
-    int stem = dot != NULL && strchr(dot, '/') == NULL ? (int)(dot - script) : (int)strlen(script);
+    if (scriptLength >= sizeof(cacheSuffix) - 1 &&
+        strcmp(script + scriptLength - (sizeof(cacheSuffix) - 1), cacheSuffix) == 0)
+        dot = script + scriptLength - (sizeof(cacheSuffix) - 1);
+    const int stem = dot != NULL && strchr(dot, '/') == NULL ? (int)(dot - script) : (int)scriptLength;
     if (snprintf(path, sizeof(path), "%.*s.wad", stem, script) >= (int)sizeof(path))
         return;
     uint32_t size = 0;
@@ -1155,6 +1207,7 @@ static void bindAll()
     bindFunction((char *)"void", (char *)"enableGraphicMode", NULL, (void *)scriptEnableGraphicMode);
     bindFunction((char *)"void", (char *)"enableDirectGraphicMode", NULL, (void *)scriptEnableDirectGraphicMode);
     bindFunction((char *)"void", (char *)"updateDisplay", NULL, (void *)scriptUpdateDisplay);
+    bindFunction((char *)"void", (char *)"presentCanvas", (char *)"uint16_t*,int,int,int", (void *)scriptPresentCanvas);
     bindFunction((char *)"void", (char *)"clear", NULL, (void *)scriptClear);
     bindFunction((char *)"int", (char *)"readKey", NULL, (void *)scriptReadKey);
     bindFunction((char *)"int", (char *)"keyHeld", (char *)"int", (void *)scriptKeyHeld);
