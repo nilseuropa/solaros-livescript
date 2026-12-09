@@ -28,7 +28,7 @@
 #include "compile_progress.h"
 #include "script_executable.h"
 
-#define LIVESCRIPT_VERSION "0.8.1"
+#define LIVESCRIPT_VERSION "0.8.2"
 // The worker's stack, from the thread service (internal RAM, one block):
 // 16 KB, its largest, or less when internal RAM is short (Wi-Fi on a board
 // with a large panel). The compiler needs about 9 KB for ballshader.sc;
@@ -52,6 +52,7 @@ static const uint32_t workerStacks[] = {16384, 14336, 12288};
 // frame presenter. updateDisplay() queues the buffer and returns the next one.
 
 static solar_os_native_handle_t lease = 0;
+static bool consoleGraphics = false;
 static solar_os_gfx_t *surface = NULL;
 static uint16_t *frame = NULL;
 static uint16_t *display = NULL; // what the script sees as `uint16_t *display`
@@ -131,19 +132,30 @@ static int openLeasedFrames(uint16_t w, uint16_t h)
     return result;
 }
 
+static bool foregroundTarget(char *name, size_t capacity)
+{
+    solar_os_gfx_t *sessionSurface = NULL;
+    consoleGraphics = ls.foreground->console_gfx_acquire(&sessionSurface) == 0;
+    return consoleGraphics && sessionSurface != NULL &&
+        ls.gfx->display_target_name(sessionSurface, name, capacity);
+}
+
 static void enableGraphics(bool leasedFrames)
 {
     if (surface != NULL || leasedPixels != NULL)
         return;
     const char *why = NULL;
     char busy[32] = "";
+    char target[32] = "display0";
     uint16_t w = 0, h = 0;
     uint32_t fbWidth = 0, fbHeight = 0, fbStride = 0;
     const uint32_t policy = SOLAR_OS_NATIVE_DISPLAY_LEASE_BLOCK_TERMINAL |
         (leasedFrames ? SOLAR_OS_NATIVE_DISPLAY_LEASE_LOCK_ORIENTATION : 0U);
     if (ls.lease == NULL || ls.gfx == NULL)
         why = "this firmware has no screen for commands (display.lease, gfx)";
-    else if (ls.lease->open("display0", "livescript", true, &lease, busy, sizeof(busy)) != 0)
+    else if (ls.foreground != NULL && !foregroundTarget(target, sizeof(target)))
+        why = "the session display is unavailable";
+    else if (ls.lease->open(target, "livescript", true, &lease, busy, sizeof(busy)) != 0)
     {
         lease = 0;
         why = busy[0] ? "the screen is busy" : "this board has no screen";
@@ -958,19 +970,19 @@ static uint16_t scriptHsv2(int hue, int sat, int val)
 // ---- the keyboard ----
 //
 // readKey(), keyHeld() and pause(), as solarOSmatouch's asm has them: the
-// first call takes the keyboard (input.keyboard_open, without the desktop's
-// shortcuts, so that the arrows and Tab reach the script) until the script
-// ends. A key is its character (the layout in force) or a SolarOS key code:
-// arrows 128..131 (up, down, left, right), Escape 27, Enter 10. Ctrl+C still
-// stops the script.
+// Display sessions receive the normal SolarOS key queue. A standalone command
+// can capture one keyboard on its first input call. Both paths use the active
+// layout by default and pass SolarOS key codes for navigation and control keys.
 
 static solar_os_native_handle_t keyboard = 0;
 static bool keyboardTried = false;
+static bool physicalKeys = false;
 static uint8_t keyRing[64];
 static uint8_t keyHead = 0, keyTail = 0;
 struct HeldKey
 {
     uint16_t physical;
+    solar_os_input_source_t source;
     uint8_t key;
 };
 static HeldKey heldKeys[SOLAR_OS_INPUT_MAX_PRESSED_KEYS];
@@ -979,7 +991,7 @@ static HeldKey heldKeys[SOLAR_OS_INPUT_MAX_PRESSED_KEYS];
 // dedicated power key to SolarOS.
 static void openKeyboard()
 {
-    if (keyboardTried)
+    if (ls.foreground != NULL || keyboardTried)
         return;
     keyboardTried = true;
     keyboard = 0;
@@ -1015,59 +1027,112 @@ static void closeKeyboard()
         (void)ls.input->keyboard_close(keyboard);
     keyboard = 0;
     keyboardTried = false;
+    physicalKeys = false;
     keyHead = keyTail = 0;
     memset(heldKeys, 0, sizeof(heldKeys));
 }
 
-// The character or key code an event gives (0: none).
-static uint8_t keyOf(solar_os_input_key_event_t *event)
+static void scriptUsePhysicalKeys()
 {
-    uint8_t key = event->key;
+    physicalKeys = true;
+}
+
+// The character or key code an event gives (0: none).
+static uint8_t keyOf(solar_os_input_key_event_t event)
+{
+    if (physicalKeys && ls.input != NULL && event.usage != SOLAR_OS_INPUT_USAGE_NONE)
+    {
+        // Resolve the canonical HID position in the unshifted US layout.
+        // Navigation keys and other non-printable keys use their original code.
+        solar_os_input_key_event_t position = event;
+        position.key = SOLAR_OS_KEY_LAYOUT_TEXT;
+        position.layout_tag = SOLAR_OS_INPUT_KEYBOARD_LAYOUT_US + 1U;
+        position.modifiers = 0;
+        solar_os_input_text_t text = {};
+        if (ls.input->resolve_layout_key(&position, &text) == 0 &&
+            text.codepoint >= ' ' && text.codepoint <= '~')
+            return (uint8_t)text.codepoint;
+    }
+
+    uint8_t key = event.key;
     if (key == SOLAR_OS_KEY_LAYOUT_TEXT || key == SOLAR_OS_KEY_LAYOUT_TEXT_CAPS)
     {
         solar_os_input_text_t text = {0, 0};
-        if (ls.input->resolve_layout_key(event, &text) != 0 || text.codepoint == 0 || text.codepoint > 255)
+        if (ls.input == NULL || ls.input->resolve_layout_key(&event, &text) != 0 ||
+            text.codepoint == 0 || text.codepoint > 255)
             return 0;
         key = (uint8_t)text.codepoint;
     }
+    if (physicalKeys && key >= 'A' && key <= 'Z')
+        return (uint8_t)(key - 'A' + 'a');
     return key;
 }
 
-// Everything the keyboard sent since the last call: into the ring (presses
-// and repeats) and the held keys.
+static bool readKeyEvent(solar_os_input_key_event_t *event, bool *reset)
+{
+    if (ls.foreground != NULL)
+    {
+        solar_os_native_foreground_key_v1_t key = {};
+        bool available = false;
+        if (ls.foreground->read_key(&key, &available) != 0 || !available)
+            return false;
+        *event = {};
+        event->source = key.source;
+        event->physical_key = key.physical_key;
+        event->usage = key.usage;
+        event->key = key.key;
+        event->modifiers = key.modifiers;
+        event->action = (solar_os_input_key_action_t)key.action;
+        *reset = key.reset;
+        return true;
+    }
+    return keyboard != 0 && ls.input->keyboard_read(keyboard, event, reset) == 0;
+}
+
 bool livescriptPollKeyboard()
 {
-    if (keyboard == 0)
-        return false;
-    solar_os_input_key_event_t event;
-    bool reset = false;
-    while (ls.input->keyboard_read(keyboard, &event, &reset) == 0)
+    for (size_t read = 0; read < sizeof(keyRing); ++read)
     {
+        solar_os_input_key_event_t event;
+        bool reset;
+        if (!readKeyEvent(&event, &reset))
+            break;
         if (reset)
         {
             memset(heldKeys, 0, sizeof(heldKeys));
             keyHead = keyTail = 0;
             continue;
         }
-        if (event.action == SOLAR_OS_INPUT_KEY_RELEASE)
-        {
-            for (auto &held : heldKeys)
-                if (held.physical == event.physical_key)
-                    held = {};
-            continue;
-        }
-        const uint8_t key = keyOf(&event);
-        if (key == 0)
-            continue;
-        if ((event.modifiers & SOLAR_OS_INPUT_MOD_CTRL) != 0 && (key == 3 || key == 'c' || key == 'C'))
+        const uint8_t key = keyOf(event);
+        const bool released = event.action == SOLAR_OS_INPUT_KEY_RELEASE;
+        if (!released && (event.key == SOLAR_OS_KEY_APP_EXIT || event.key == 0x1d || event.key == 3 ||
+            ((event.modifiers & SOLAR_OS_INPUT_MOD_CTRL) != 0 &&
+             (event.key == 'c' || event.key == 'C' || key == 'c' || key == 'C'))))
             return true;
-        if (event.action == SOLAR_OS_INPUT_KEY_PRESS && event.physical_key != SOLAR_OS_INPUT_PHYSICAL_NONE)
+
+        // Physical identities are local to each source. The foreground
+        // service also gives character-only taps a timed press and release.
+        if (event.physical_key != SOLAR_OS_INPUT_PHYSICAL_NONE || (ls.foreground != NULL && key != 0))
+        {
+            HeldKey *slot = NULL;
             for (auto &held : heldKeys)
-                if (held.physical == SOLAR_OS_INPUT_PHYSICAL_NONE)
+            {
+                if (held.key != 0 && held.source == event.source && held.physical == event.physical_key &&
+                    (event.physical_key != SOLAR_OS_INPUT_PHYSICAL_NONE || held.key == key))
                 {
-                    held = {event.physical_key, key};
+                    slot = &held;
                     break;
                 }
+                if (slot == NULL && held.key == 0 && event.action == SOLAR_OS_INPUT_KEY_PRESS)
+                    slot = &held;
+            }
+            if (slot != NULL && released)
+                *slot = {};
+            else if (slot != NULL && event.action == SOLAR_OS_INPUT_KEY_PRESS)
+                *slot = {event.physical_key, event.source, key};
+        }
+        if (released || key == 0)
+            continue;
         const uint8_t next = (uint8_t)((keyHead + 1) % sizeof(keyRing));
         if (next != keyTail)
         {
@@ -1096,7 +1161,7 @@ static int scriptKeyHeld(int c)
     openKeyboard();
     livescriptStopIfRequested();
     for (const auto &held : heldKeys)
-        if (held.physical != SOLAR_OS_INPUT_PHYSICAL_NONE && held.key == c)
+        if (held.key != 0 && held.key == c)
             return 1;
     return 0;
 }
@@ -1107,7 +1172,7 @@ static int scriptPause()
 {
     openKeyboard();
     livescriptStopIfRequested();
-    if (keyboard == 0)
+    if (ls.foreground == NULL && keyboard == 0)
         return 0;
     keyTail = keyHead;
     for (;;)
@@ -1149,6 +1214,11 @@ static void releaseScreen()
         (void)ls.lease->gfx_release(lease);
     if (lease != 0)
         (void)ls.lease->close(lease); // the terminal comes back
+    if (consoleGraphics)
+    {
+        (void)ls.foreground->console_gfx_release();
+        consoleGraphics = false;
+    }
     surface = NULL;
     lease = 0;
     free(frame);
@@ -1211,6 +1281,7 @@ static void bindAll()
     bindFunction((char *)"void", (char *)"clear", NULL, (void *)scriptClear);
     bindFunction((char *)"int", (char *)"readKey", NULL, (void *)scriptReadKey);
     bindFunction((char *)"int", (char *)"keyHeld", (char *)"int", (void *)scriptKeyHeld);
+    bindFunction((char *)"void", (char *)"usePhysicalKeys", NULL, (void *)scriptUsePhysicalKeys);
     bindFunction((char *)"int", (char *)"pause", NULL, (void *)scriptPause);
     bindFunction((char *)"void", (char *)"keepFrame", (char *)"int", (void *)scriptKeepFrame);
     bindFunction((char *)"void", (char *)"swapColorBytes", (char *)"int", (void *)scriptSwapColorBytes);
@@ -1444,7 +1515,7 @@ static int run(const char *name)
     {
         releaseAsmNames();
         exec.free();
-        return 1;
+        return ls.foreground != NULL ? 0 : 1;
     }
     livescriptSetRunning(&exec.exe);
     bool completed = exec.execute("main");
@@ -1453,7 +1524,7 @@ static int run(const char *name)
     releaseScreen();
     releaseAsmNames();
     exec.free();
-    return completed ? 0 : 1;
+    return completed || (ls.foreground != NULL && livescriptInterrupted()) ? 0 : 1;
 }
 
 static void usage()
@@ -1531,7 +1602,7 @@ extern "C" __attribute__((visibility("default"))) int main(int argc, char **argv
     }
     void *worker = NULL;
     bool started = false;
-    if (ls.thread != NULL)
+    if (ls.thread != NULL && ls.foreground == NULL)
     {
         livescriptCapture(true);
         // core 1, away from Wi-Fi and the USB host; but a panel with its own
@@ -1563,5 +1634,7 @@ extern "C" __attribute__((visibility("default"))) int main(int argc, char **argv
     else
         work(&job); // no thread service: on the shell's own task
     livescriptRelease();
+    if (ls.foreground != NULL)
+        ls.foreground->set_exit_code(job.status);
     return job.status;
 }
