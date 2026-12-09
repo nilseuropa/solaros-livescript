@@ -36,11 +36,11 @@ playground run hello-livescript
 
 | Command | What it does |
 |---|---|
-| `livescript run FILE.sc` | Compile the source in memory and call its `main()`. |
+| `livescript run FILE.sc [ARGS]` | Compile the source in memory and call its `main()`. ARGS reach the script through `argc` and `arg(i)`. |
 | `livescript check FILE.sc` | Compile for diagnostics without running the script. |
 | `livescript compile FILE.sc` | Save the compiled script as `FILE.bin` next to the source. |
 | `livescript compile FILE.sc -o OUT.bin` | Save the compiled script to another path. |
-| `livescript run FILE.bin` | Load a compiled script and call its `main()`. |
+| `livescript run FILE.bin [ARGS]` | Load a compiled script and call its `main()` with the same argument bindings as for source. |
 | `livescript FILE.sc` or `livescript FILE.bin` | Run the given file. |
 
 The shell displays live compile progress for `run FILE.sc`, `check`, and
@@ -48,8 +48,8 @@ The shell displays live compile progress for `run FILE.sc`, `check`, and
 
 Share `.sc` sources. Compiled `.bin` files contain Xtensa machine code and
 depend on the LiveScript runtime version that produced them. Playground
-entries use `.sc` files. LiveScript scripts currently take no command-line
-arguments.
+entries use `.sc` files. Arguments after the script name reach it through
+`argc` and `arg(i)`.
 
 Ctrl+C stops a script the next time it calls a cancellation-aware function
 such as `delay()`, `millis()`, `micros()`, `printf()` or `updateDisplay()`.
@@ -61,7 +61,8 @@ primary display while running. SolarOS redraws the terminal when they exit.
 Scripts can call the compiler's built-ins (`printf`, `printfln`, `alloc`,
 `free`, `readInt`, `writeInt`, and the vector helpers) and the LiveScript
 bindings below. LiveScript 0.7.0 adds keyboard input, file reads, and
-RGB565 byte-order control.
+RGB565 byte-order control. LiveScript 0.8.0 adds script arguments, WAD files,
+resolutions, Game Boy cartridges and maths functions for solarOSmatouch's games.
 
 | | |
 |---|---|
@@ -76,15 +77,25 @@ RGB565 byte-order control.
 | `void updateDisplay()` | show the frame |
 | `void clear()` | the frame to black |
 | `void keepFrame(int on)` | with the optional framebuffer service: 1, the next frame starts as a copy of the screen (for a script that only redraws what moved); 0, the default, a plain swap |
-| `void setPixelSize(int n)` (or `setPixelsize`) | with the optional framebuffer service: each pixel shown as n x n (1..5), `width` and `height` divided by n, `stride` unchanged |
+| `void setPixelSize(int n)` | with the optional framebuffer service: each pixel shown as n x n (1..5), `width` and `height` divided by n, `stride` unchanged |
 | `void drawText(int x, int y, char *text)`, `void drawNumber(int x, int y, int n)` | text over the frame at the next `updateDisplay()` (y: the baseline) |
 | `void textColor(int r, int g, int b)` | their colour |
+| `void textSize(int n)` | their size: each dot of the 5x7 font n x n (1..8); 1, the default, is SolarOS's own font with gfx |
 | `uint32_t monochrome` | 1 on a black-and-white display |
 | `int readKey()` | next key press or repeat, 0 when none is queued. Returns a character or key code, including 128–131 for Up, Down, Left, and Right, 27 for Escape, and 10 for Enter |
 | `int keyHeld(int c)` | 1 while a key that produced `c` is held |
 | `int pause()` | discard queued keys and wait for an ASCII key. Returns 0 if keyboard capture is unavailable |
 | `void swapColorBytes(int on)` | 1 makes `color565()` and `hsv2()` return high-byte-first pixels. It also selects high-byte-first pixels for `enableGraphicMode()`. Set 0 to restore the defaults |
 | `int loadFile(char *name, uint8_t *buffer, int max)` | read up to `max` bytes into `buffer`. A bare filename resolves next to the running `.sc` or `.bin`. Returns the number of bytes read or -1 on error |
+| `int argc`, `int arg(int i)`, `float argf(int i)`, `char *argstr(int i)` | the script's arguments, as in `livescript run game.sc 1` |
+| `uint8_t *wad`, `int wadLoaded`, `int wadFind(char *name)`, `int wadSprite(char *prefix, int frame, int angle)` | the PWAD or IWAD next to the script (`game.sc` loads `game.wad`) before `main()`. `wadFind()` returns where a lump starts in `wad[]`, or -1 |
+| `void setResolution(r)` with `M800x480`, `M400x240`, `M266x160`, `M200x120`, `M160x96` or `W400x240` | solarOSmatouch's resolutions: a pixel size, or 400x240 centred on the panel at one panel pixel each |
+| `int romCount()`, `int romNameChar(int i, int j)`, `int romLoad(int i)`, `uint8_t *rom` | the `.gb` files in the script's directory, `/flash` and `/sdcard`, for the Game Boy emulator |
+| `float sin(float)`, `atan2(float, float)`, `hypot(float, float)`, `log(float)`, `uint8_t sin8(uint8_t)` | maths |
+
+`setPixelsize()` and `setResolution()` require the optional MaTouch 800×480
+framebuffer with an 800-pixel stride. The runtime stops the script with a
+message if that framebuffer is unavailable.
 
 Call `swapColorBytes(1)` before `enableGraphicMode()` to let LiveScript
 select a compatible display path.
@@ -129,7 +140,15 @@ Both games use a keyboard for controls.
 | [mandelbrot_direct.sc](examples/mandelbrot_direct.sc) | a 500-frame Mandelbrot zoom using the RGB565 frame presenter. Reports shader time, buffer exchange time and the presenter frame counts |
 | [tetris.sc](examples/tetris.sc) | falling blocks. Use the arrows or Q/D to move, Z or Up to turn, S or Down to descend, and Space to drop |
 | [gt32.sc](examples/gt32.sc) | the compiler's CitySandbox port. Keep [gt32.wad](examples/gt32.wad) next to the script. Use the arrows or Q/D/Z/S to move, Enter or E to select, Space to brake, and Escape for the title screen |
+| [driftwing.sc](examples/driftwing.sc), [gameboy.sc](examples/gameboy.sc), [ironforge.sc](examples/ironforge.sc), [lumenfall.sc](examples/lumenfall.sc), [mazechase.sc](examples/mazechase.sc), [neonracer.sc](examples/neonracer.sc), [prismbreak.sc](examples/prismbreak.sc), [valmora.sc](examples/valmora.sc), [valmoralow.sc](examples/valmoralow.sc), [vault13h.sc](examples/vault13h.sc), [wickwire.sc](examples/wickwire.sc), [wickwirelow.sc](examples/wickwirelow.sc) | solarOSmatouch's games, copied by `tools/make_games.py`. Keep each WAD next to its script. They draw for an 800x480 panel with the framebuffer service |
 | [hello.sc](examples/hello.sc), [blink.sc](examples/blink.sc) | text only, from any shell |
+| [terminal.sc](examples/terminal.sc) | writing on the terminal: `printf()`, `printfln()`, a table of numbers, a timing |
+| [textcolors.sc](examples/textcolors.sc) | text on the screen in colours and four sizes (`textColor()`, `textSize()`) over a moving rainbow. Any key ends it |
+| [keyboard.sc](examples/keyboard.sc) | the keyboard: `keyHeld()` moves a square with the arrows or Z/Q/S/D, `readKey()` writes what you type. Escape ends it |
+
+The three simple examples in QEMU's colour board (480x320): the terminal, text in colours and sizes, the keyboard's start screen.
+
+<img src="docs/images/terminal.png" width="300"> <img src="docs/images/textcolors.png" width="300"> <img src="docs/images/keyboard.png" width="300">
 
 See the [language reference](https://github.com/hpwit/new-parser#readme) and
 [shader guide](https://github.com/hpwit/new-parser/blob/main/docs/shaders.md)
