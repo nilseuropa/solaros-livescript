@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "solar_os_native_abi.h"
+#include "solar_os_native_app_abi.h"
 #include "solar_os_native_display_lease_abi.h"
 #include "solar_os_native_gfx_abi.h"
 #include "solar_os_native_input_abi.h"
@@ -24,6 +25,7 @@ struct LiveScriptHost
     const solar_os_native_libc_api_v1_t *libc;
     const solar_os_native_time_api_v1_t *time;
     const solar_os_native_storage_api_v1_t *storage;    // files, the shell's directory, Ctrl+C
+    const solar_os_native_foreground_api_v1_t *foreground; // display-session input and cancellation
     const solar_os_native_thread_api_v1_t *thread;      // optional: a worker with its own stack
     const solar_os_native_display_lease_api_v1_t *lease; // optional: borrowing the screen
     const solar_os_native_gfx_api_v1_t *gfx;            // optional: drawing on it
@@ -50,10 +52,10 @@ constexpr int LIVESCRIPT_MAX_PROGRESS_COLUMNS = 79;
 int livescriptProgressColumns();
 void livescriptProgressLine(const char *text);
 void livescriptProgressEnd();
-// Drain captured keys and report Ctrl+C to the script's cancellation check.
+// Drain input and report an exit request to the script's cancellation check.
 bool livescriptPollKeyboard();
 
-// True once Ctrl+C (or the shell closing) asked the command to stop.
+// True when the host asks the command to stop.
 bool livescriptStopRequested();
 
 // The compiler's global objects: constructed before it is used, destroyed
@@ -66,6 +68,7 @@ void livescriptRelease();
 // (the compiler's own unwind, as a failed safe_mode check does).
 struct executable;
 void livescriptSetRunning(executable *ex);
+bool livescriptInterrupted();
 void livescriptStopIfRequested();
 // Ends the running script now (after a message saying why).
 void livescriptAbort();

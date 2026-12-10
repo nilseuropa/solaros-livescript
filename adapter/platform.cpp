@@ -59,6 +59,8 @@ bool livescriptConnect()
                                                     THROUGH(solar_os_native_time_api_v1_t, sleep_ms));
     ls.storage = service<solar_os_native_storage_api_v1_t>(SOLAR_OS_NATIVE_STORAGE_SERVICE, SOLAR_OS_NATIVE_STORAGE_ABI,
                                                           THROUGH(solar_os_native_storage_api_v1_t, stop_requested));
+    ls.foreground = service<solar_os_native_foreground_api_v1_t>(SOLAR_OS_NATIVE_FOREGROUND_SERVICE,
+        SOLAR_OS_NATIVE_FOREGROUND_ABI, THROUGH(solar_os_native_foreground_api_v1_t, console_gfx_release));
     ls.thread = service<solar_os_native_thread_api_v1_t>(SOLAR_OS_NATIVE_THREAD_SERVICE, SOLAR_OS_NATIVE_THREAD_ABI,
                                                         THROUGH(solar_os_native_thread_api_v1_t, worker_join));
     ls.lease = service<solar_os_native_display_lease_api_v1_t>(SOLAR_OS_NATIVE_DISPLAY_LEASE_SERVICE,
@@ -201,6 +203,8 @@ static void writeOut(const char *text, size_t length)
 
 bool livescriptStopRequested()
 {
+    if (ls.foreground != NULL)
+        return ls.foreground->stop_requested();
     return ls.storage != NULL && ls.storage->stop_requested(ls.storage->context);
 }
 
@@ -596,16 +600,22 @@ void vSemaphoreDelete(SemaphoreHandle_t) {}
 // ---- stopping a running script ----
 
 static executable *running = NULL;
+static bool interrupted = false;
 
 void livescriptSetRunning(executable *ex) { running = ex; }
+bool livescriptInterrupted() { return interrupted; }
 
 void livescriptStopIfRequested()
 {
-    if (running != NULL && running->runtimeUnwind != NULL &&
-        (livescriptStopRequested() || livescriptPollKeyboard()))
+    if (running == NULL || running->runtimeUnwind == NULL)
+        return;
+    if (ls.foreground != NULL)
+        solar_os_native_foreground_cooperate(ls.foreground);
+    if (livescriptStopRequested() || livescriptPollKeyboard())
     {
         executable *ex = running;
         running = NULL;
+        interrupted = true;
         livescriptPrint("\nlivescript: stopped\n");
         // back to the execute() that started it, as a failed safe_mode check
         longjmp(*(jmp_buf *)ex->runtimeUnwind, 1);

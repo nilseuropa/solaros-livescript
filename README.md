@@ -53,8 +53,9 @@ entries use `.sc` files. Arguments after the script name reach it through
 
 Ctrl+C stops a script the next time it calls a cancellation-aware function
 such as `delay()`, `millis()`, `micros()`, `printf()` or `updateDisplay()`.
-Include one of these calls in long-running loops. Graphical scripts borrow the
-primary display while running. SolarOS redraws the terminal when they exit.
+Include one of these calls in long-running loops. Graphical scripts draw on
+their display session. A direct run from a port shell borrows the primary
+display. SolarOS redraws the terminal when the script exits.
 
 ## What a script can call
 
@@ -85,6 +86,7 @@ resolutions, Game Boy cartridges and maths functions for solarOSmatouch's games.
 | `uint32_t monochrome` | 1 on a black-and-white display |
 | `int readKey()` | next key press or repeat, 0 when none is queued. Returns a character or key code, including 128–131 for Up, Down, Left, and Right, 27 for Escape, and 10 for Enter |
 | `int keyHeld(int c)` | 1 while a key that produced `c` is held |
+| `void usePhysicalKeys()` | since 0.8.2, call before reading input to use unshifted US QWERTY key positions for printable game controls. Sources without a keyboard usage code fall back to their usual key code, with ASCII letters folded to lowercase |
 | `int pause()` | discard queued keys and wait for an ASCII key. Returns 0 if keyboard capture is unavailable |
 | `void swapColorBytes(int on)` | 1 makes `color565()` and `hsv2()` return high-byte-first pixels. It also selects high-byte-first pixels for `enableGraphicMode()`. Set 0 to restore the defaults |
 | `int loadFile(char *name, uint8_t *buffer, int max)` | read up to `max` bytes into `buffer`. A bare filename resolves next to the running `.sc` or `.bin`. Returns the number of bytes read or -1 on error |
@@ -101,10 +103,15 @@ message if that framebuffer is unavailable.
 Call `swapColorBytes(1)` before `enableGraphicMode()` to let LiveScript
 select a compatible display path.
 
-The first keyboard call tries to capture a ready input source, preferring
-keyboards and sources with more key events. LiveScript releases that source
-when the script ends. Captured keys reach the script without desktop shortcuts,
-and Ctrl+C stops the script.
+In a SolarOS display session with foreground LiveScript support, keyboard,
+navigation, and other key sources share the session's input queue. The app-exit
+key and Ctrl+C stop the script. When run directly from a port shell or on older
+firmware, the first keyboard call tries to capture a ready input source and
+releases it when the script ends.
+
+With `usePhysicalKeys()`, the W/A/S/D positions give the same codes on
+QWERTY and AZERTY keyboards. Arrow keys keep their usual codes. This mode
+applies only to the running script.
 
 With `enableGraphicMode()`, the frame goes through the lease's drawing surface
 (`gfx.blit_raster`, `gfx.text`, `gfx.present`), which SolarOS converts for
@@ -129,7 +136,7 @@ With `enableGraphicMode()` and the optional `framebuffer` service,
 buffers at the next vertical blank. `keepFrame(1)` copies the displayed
 pixels to the next buffer. See [host hooks](docs/host-hooks.md).
 
-The examples run from any shell. Graphical examples use the primary display.
+The examples run from any shell. Graphical examples need a display.
 Tetris and GT 32 use a 400×240 logical canvas that fits the current display.
 Both games use a keyboard for controls.
 
