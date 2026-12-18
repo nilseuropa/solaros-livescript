@@ -211,6 +211,7 @@ Wi-Fi on first (`wifi on`). TCP, TLS and UDP require the firmware's
 - 8 sockets per script, closed when `main()` ends. The calls work from tasks too; a `netRecv()` that waits does so in slices of 20 ms, so that Ctrl+C stops it and the other tasks' calls go through.
 
 [net.sc](examples/net.sc) prints the board's address, a ping, and a page over HTTP and HTTPS.
+[ntpclock.sc](examples/ntpclock.sc) sets a clock from `pool.ntp.org` over UDP and keeps it with `millis()`, asking again every 15 minutes: a dial, the time and the date, sized to the screen. Its argument is the time zone in hours (`livescript run ntpclock.sc 1`, `5.5`).
 
 ### Sound
 
