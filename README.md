@@ -99,7 +99,7 @@ background.
 | `int keyHeld(int c)` | 1 while a key that produced `c` is held |
 | `void usePhysicalKeys()` | since 0.8.2, call before reading input to use unshifted US QWERTY key positions for printable game controls. Sources without a keyboard usage code fall back to their usual key code, with ASCII letters folded to lowercase |
 | `int pause()` | discard queued keys and wait for an ASCII key. Returns 0 if keyboard capture is unavailable |
-| `int touched()`, `int touchX()`, `int touchY()` | the touch screen: 1 while a finger is on it, and where it is (or was last), in the pixels of the script's display, rotated with it. They read the foreground session's pointer queue, routed to the script's display and rotated with it: SolarOS whose LiveScript launcher has pointer events (`SOLAR_OS_NATIVE_APP_POINTER_EVENTS`); before, `touched()` stays 0. SolarOS reports one finger |
+| `int touched()`, `int touchX()`, `int touchY()` | the touch screen: 1 while a finger is on it, and where it is (or was last), in the pixels of the script's display, rotated with it. They read the foreground session's pointer queue, routed to the script's display and rotated with it: SolarOS whose LiveScript launcher has pointer events (`SOLAR_OS_NATIVE_APP_POINTER_EVENTS`, from 4.19.8). Before, the runtime captures the touch panel itself (`input.pointer_open`) until the script ends or leaves the foreground, in panel pixels. A tap that comes and goes between two calls still makes the next `touched()` 1 once. SolarOS reports one finger |
 | `int touchIn(int x0, int y0, int x1, int y1)` | 1 while the finger is in that rectangle (x0 <= x < x1, y0 <= y < y1): a key of a game pad drawn on the screen |
 | `int touchWidth()`, `int touchHeight()` | the size of the touch coordinates (the screen's, once `enableGraphicMode()` has run; 800 x 480 before), to place zones whatever the display |
 | `void swapColorBytes(int on)` | 1 makes `color565()` and `hsv2()` return high-byte-first pixels. It also selects high-byte-first pixels for `enableGraphicMode()`. Set 0 to restore the defaults |
@@ -232,6 +232,20 @@ sound, on the board's default audio output.
 - The language does not join string literals: a tune is one literal (or a `char *` global).
 
 [music3d.sc](examples/music3d.sc) turns a shaded torus over a starfield while three parts (melody, bass, arpeggio) play in the background. The demo draws into one half-resolution buffer and enlarges each frame with `presentCanvas()`.
+
+### Sound files
+
+On SolarOS's audio file player (the `media.audio` service).
+
+| | |
+|---|---|
+| `int playSound(char *file, int volume)` | starts a WAV or MP3 file (MP3 when the firmware has the codecs) in the background. A bare name is next to the script, as with `loadFile()`. Volume 0 to 100, or -1 for the board's own volume. Returns 0 on start, -1 if the file is missing or unplayable or the output is busy |
+| `stopSound()`, `int soundPlaying()` | stops it; 1 while it plays |
+
+- One file at a time: `playSound()` stops the one playing. It plays on a worker of the thread service, pinned to core 0, pauses while another app is in front, and stops when the script ends.
+- The board has one audio output: while the synthesizer plays (`playMusic()`, a held `noteOn()`), a file cannot, and `playSound()` returns -1. Stop the music first.
+
+[sounds.sc](examples/sounds.sc) plays [chime.wav](examples/chime.wav) at a tap or `s` while a ball bounces; `m` starts and stops the music.
 
 See the [language reference](https://github.com/hpwit/new-parser#readme) and
 [shader guide](https://github.com/hpwit/new-parser/blob/main/docs/shaders.md)

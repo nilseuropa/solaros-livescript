@@ -8,6 +8,7 @@
 // module does, so the ELF imports nothing but solar_os_native_host_v1() and
 // the few C functions the host exports (memcpy, strlen, setjmp...).
 #include "solar_os_native_synth_abi.h"
+#include "solar_os_native_audio_abi.h"
 #include "script_tasks.h"
 #include "livescript.h"
 #include "solar_os_native_shell_io_abi.h"
@@ -73,6 +74,8 @@ bool livescriptConnect()
                                                     THROUGH(solar_os_native_wifi_api_v1_t, status));
     ls.voice = service<solar_os_native_voice_api_v1_t>(SOLAR_OS_NATIVE_VOICE_SERVICE, SOLAR_OS_NATIVE_VOICE_ABI,
                                                       THROUGH(solar_os_native_voice_api_v1_t, all_notes_off));
+    ls.audio = service<solar_os_native_audio_api_v1_t>(SOLAR_OS_NATIVE_AUDIO_SERVICE, SOLAR_OS_NATIVE_AUDIO_ABI,
+                                                      THROUGH(solar_os_native_audio_api_v1_t, play));
     ls.lease = service<solar_os_native_display_lease_api_v1_t>(SOLAR_OS_NATIVE_DISPLAY_LEASE_SERVICE,
                                                               SOLAR_OS_NATIVE_DISPLAY_LEASE_ABI,
                                                               THROUGH(solar_os_native_display_lease_api_v1_t, close));
@@ -675,12 +678,17 @@ static void livescriptSuspendIfRequested()
         __atomic_store_n(&foregroundPaused, true, __ATOMIC_RELEASE);
         result = livescriptPauseSound();
         if (result == 0)
+            livescriptPauseClips();
+        if (result == 0)
             result = fg->suspend();
         if (result == 0 && !fg->stop_requested())
         {
             result = livescriptResumeDisplay();
             if (result == 0)
+            {
                 livescriptResumeSound();
+                livescriptResumeClips();
+            }
         }
         __atomic_store_n(&foregroundPaused, false, __ATOMIC_RELEASE);
     }
